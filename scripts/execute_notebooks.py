@@ -1,129 +1,144 @@
-"""Generate and execute the three portfolio notebooks in fresh Jupyter kernels."""
+"""Build and execute SmartSpend's three live-model notebooks in fresh kernels."""
 
 import argparse
 import json
+from pathlib import Path
 import sys
 import tempfile
-from pathlib import Path
-from string import Template
 
-import nbformat as nbf
 from jupyter_client import AsyncKernelManager
 from jupyter_client.kernelspec import KernelSpecManager
+import nbformat as nbf
 from nbclient import NotebookClient
 
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTEBOOKS = {
-    "single": (
-        "single_agent", "Single Agent",
-        "One agent selects each ready goal, calls all required finance tools, and builds the reply.",
-        "User → Generalist ⇄ Finance tools\n          ↓\n        Reply",
-        """flowchart LR
-    U[User] --> G[Generalist]
-    G <--> T[Seven finance tools]
-    G --> R[Reply]""",
-    ),
+    "single": ("single_agent", "Single Agent",
+               "One LLM sees all seven finance tools, works through tool results and answers."),
     "supervisor": (
         "supervisor", "Supervisor Multi-Agent System",
-        "A central supervisor retains control. Specialists resolve goals within their domains, then return control and facts to the supervisor.",
-        "User → Supervisor ⇄ Expense, Budget, Anomaly, Savings\n           ↓                         ⇅\n         Reply                  Finance tools",
-        """flowchart LR
-    U[User] --> S[Supervisor]
-    S <--> E[Expense]
-    S <--> B[Budget]
-    S <--> A[Anomaly]
-    S <--> P[Savings]
-    E & B & A & P <--> T[Finance tools]
-    S --> R[Reply]""",
+        "One supervisor LLM delegates to finance specialists. Specialists return control and "
+        "the supervisor writes the final answer.",
     ),
     "swarm": (
         "swarm", "Swarm Multi-Agent System",
-        "The first ready domain receives the request. Each active peer handles its own ready goals, then selects and calls the next eligible peer. The last peer completes the turn.",
-        "Example combined review\nUser → Expense → Budget → Anomaly → Savings → Reply\n         ⇅         ⇅         ⇅         ⇅\n                    Finance tools",
-        """flowchart LR
-    U[User] --> E[Expense]
-    E -->|handoff| B[Budget]
-    B -->|handoff| A[Anomaly]
-    A -->|handoff| P[Savings]
-    E & B & A & P <--> T[Finance tools]
-    P --> R[Reply]""",
+        "Each specialist owns peer handoff tools. The receiving specialist can finish the turn, "
+        "and the checkpointer remembers the active specialist across turns.",
     ),
 }
+
 SETUP = """from pathlib import Path
-import importlib.metadata
+import hashlib
+import os
 import subprocess
 import sys
 
 here = Path.cwd()
 root = next((p for p in (here, *here.parents)
-             if (p / 'agents' / 'portfolio.py').is_file()
-             and (p / 'data' / 'transactions.csv').is_file()), None)
-if root is None and 'google.colab' in sys.modules:
+             if (p / 'agents' / 'live.py').is_file()), None)
+in_colab = 'google.colab' in sys.modules
+if root is None and in_colab:
     root = here / 'smartspend-ai-agent'
-    if not (root / 'agents' / 'portfolio.py').is_file():
+    if not (root / 'agents' / 'live.py').is_file():
         subprocess.run(['git', 'clone', '--depth', '1', '--branch', 'main',
                         'https://github.com/farida596/smartspend-ai-agent.git', str(root)],
                        check=True, timeout=120)
-    subprocess.run([sys.executable, '-m', 'pip', 'install', 'pandas==3.0.3'],
-                   check=True, timeout=180)
 if root is None:
-    raise RuntimeError('Open this notebook from a SmartSpend checkout or use its Colab link.')
+    raise RuntimeError('Open this notebook inside the SmartSpend checkout.')
+if in_colab:
+    subprocess.run([sys.executable, '-m', 'pip', 'install', '-q',
+                    '-r', str(root / 'requirements-notebooks.txt')], check=True, timeout=300)
+    os.environ.setdefault('SMARTSPEND_PROVIDER', 'groq')
 sys.path.insert(0, str(root))
-print(f'Python {sys.version.split()[0]} | pandas {importlib.metadata.version("pandas")}')
-print('Policy: deterministic, local, and credential-free')
-"""
-RUN = """results = run_suite(architecture, data)
-for scenario, result in results.items():
-    print(f'{scenario}\\n{result.answer}')
-    print('Trace:', ' | '.join(f'{source} → {event} → {target}'
-                              for event, source, target in result.trace) or 'no actions')
-    print()
-"""
-COMPARE = """import json
+from agents.evaluation import DATA
+from agents.live import ROLES, RULES, build_graph, finance_tools, make_model
+from agents.live_evaluation import demonstrate_memory, evaluate, summarize
 
-validate(results, architecture, data)
-print(f'PASS — {len(results)} evaluation scenarios and additional validation checks')
-metrics = benchmark(tuple(LABELS), data)
-for mode, row in metrics.items():
-    print(mode, json.dumps({'agents': LABELS[mode][1], **row}))
-"""
+data = DATA.read_text(encoding='utf-8')
+model, provider, model_name = make_model()
+print(f'Model: {provider} / {model_name}')
+print(f'Synthetic rows: {len(data.splitlines()) - 1}')
+print(f'Normalized CSV SHA-256: {hashlib.sha256(data.encode()).hexdigest()}')"""
+
+MAKE = """tools = finance_tools(data)
+print(RULES)
+for role, (description, names) in ROLES.items():
+    print(f'{role}: {description} Tools: {", ".join(names)}')
+graph = build_graph(architecture, model, tools)
+from IPython.display import Markdown, display
+diagram = graph.get_graph().draw_mermaid()
+display(Markdown('```mermaid\\n' + diagram + '\\n```'))
+print(diagram)"""
+
+WARM = """# Separate graph and state. Neither this probe nor model startup is timed.
+warm_tools = finance_tools(data)
+warm_graph = build_graph(architecture, model, warm_tools)
+from agents.live import run_turn
+probe = run_turn(warm_graph, 'Calculate income for October 1–10, 2026.', 'warm-up')
+print('Probe reply:', probe.answer)
+print('Probe tools:', [name for _, name, _ in probe.calls])
+assert any(name == 'financial_summary' for _, name, _ in probe.calls)
+assert '4200' in probe.answer.replace(',', '')"""
+
+WORKER = """# Test one specialist in isolation before evaluating the whole team.
+from langchain.agents import create_agent
+
+worker = create_agent(model, tools=[finance_tools(data)['financial_summary']],
+                      system_prompt=RULES, name='ledger')
+result = worker.invoke({'messages': [{'role': 'user', 'content':
+                       'Use your tool to calculate income for October 1–10, 2026.'}]})
+for message in result['messages']:
+    print(message.type, message.text)
+calls = [call['name'] for message in result['messages']
+         for call in getattr(message, 'tool_calls', [])]
+assert 'financial_summary' in calls, calls
+assert '4200' in result['messages'][-1].text.replace(',', '')"""
+
+EVALUATE = """records = evaluate(graph, set(tools))
+metrics = summarize(records)
+import json
+print('VERIFIED_METRICS', json.dumps(metrics, sort_keys=True))
+assert metrics['completed_turns'] == metrics['scenarios'], records
+assert metrics['model_calls'] > 0 and metrics['finance_calls'] > 0, metrics
+if architecture == 'single':
+    assert metrics['handoffs'] == metrics['returns'] == 0
+elif architecture == 'supervisor':
+    assert metrics['handoffs'] and metrics['returns'], metrics
+else:
+    assert metrics['handoffs'] and not metrics['returns'], metrics
+    assert any(row.get('start_agent') for row in records), records"""
 
 
-def build(name, config):
-    folder, title, explanation, diagram, mermaid = config
+def build(mode):
+    folder, title, explanation = NOTEBOOKS[mode]
     md, code = nbf.v4.new_markdown_cell, nbf.v4.new_code_cell
     cells = [
         md(f"# SmartSpend | {title}\n\n{explanation}\n\n"
-           "This notebook uses the shared synthetic October 2026 ledger and the same seven tools, "
-           "structured user intents, response renderer and correctness assertions as the other notebooks. "
-           "The policy makes decisions locally without a model or API credentials."),
-        md("## Architecture\n\n```mermaid\n" + mermaid + "\n```"),
-        code(f"print({diagram!r})"),
-        md("## Setup and dataset\n\nOpen inside the repository or launch the GitHub notebook in Colab."),
-        code(SETUP),
-        code(f"""import hashlib
-
-from agents.evaluation import DATA, SCENARIOS, benchmark, run_suite, validate
-from agents.portfolio import LABELS, Request, Session
-
-architecture = {name!r}
-data = DATA.read_text(encoding='utf-8')
-print('Synthetic CSV rows:', len(data.splitlines()) - 1)
-print('Normalized CSV SHA-256:', hashlib.sha256(data.encode()).hexdigest())
-print('Scenarios:', ', '.join(SCENARIOS))"""),
-        md("## Agent responses and execution traces\n\nThe evaluation uses one conversation so budget "
-           "and savings follow-ups reuse session state. Use `Session(data).ask(architecture, Request(...))` "
-           "for a custom turn."),
-        code(RUN),
-        md("## Assertions and benchmark\n\nOne untimed warm-up and 15 measured suites per architecture. "
-           "Each timed suite starts with a fresh session. Wall time includes CSV parsing, financial tools "
-           "and orchestration. Timing excludes kernel startup. Call counts include failed finance calls "
-           "and exclude orchestration events. Errors expected by the test count as correct."),
-        code(COMPARE),
+           "The same model configuration, synthetic ledger, finance functions and natural-language "
+           "scenarios are shared by all three architectures."),
+        md("## 1. Setup\n\nIn local Jupyter, install the pinned requirements and start Ollama "
+           "or configure a supported provider. In Colab, authorize the `GROQ_API_KEY` notebook "
+           "secret or configure a local inference endpoint."),
+        code("architecture = " + repr(mode) + "\n" + SETUP),
+    ]
+    if mode == "supervisor":
+        cells += [md("## 2. Test a worker first"), code(WORKER)]
+    cells += [
+        md("## " + ("3" if mode == "supervisor" else "2") + ". Build the agents and inspect the graph"),
+        code(MAKE),
+        md("## Evaluate the shared conversation\n\nThe untimed probe checks provider tool support. "
+           "The timed suite sends only the latest message for each turn and uses a single thread "
+           "to retain conversation state. Trace output includes actual model-selected tools and results."),
+        code(WARM),
+        code(EVALUATE),
+        md("## Memory and routing\n\nThe same follow-up in a fresh conversation has neither "
+           "the previous messages nor the saved savings plan. The swarm also checks that the next "
+           "turn starts with the persisted specialist."),
+        code("demonstrate_memory(architecture, model, data, graph)"),
     ]
     for index, cell in enumerate(cells):
-        cell.id = f"{name}-{index:02d}"
+        cell.id = f"{mode}-{index:02d}"
     return folder, nbf.v4.new_notebook(cells=cells, metadata={
         "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
     })
@@ -132,6 +147,7 @@ print('Scenarios:', ', '.join(SCENARIOS))"""),
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--only", choices=NOTEBOOKS)
+    parser.add_argument("--draft", action="store_true", help="Write source cells without executing.")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temporary:
         kernel = Path(temporary) / "smartspend"
@@ -143,20 +159,18 @@ def main():
             "display_name": "SmartSpend Python", "language": "python",
         }), encoding="utf-8")
         manager = KernelSpecManager(kernel_dirs=[temporary])
-        executed = []
-        for name in ([args.only] if args.only else NOTEBOOKS):
-            folder, notebook = build(name, NOTEBOOKS[name])
+        for mode in ([args.only] if args.only else NOTEBOOKS):
+            folder, notebook = build(mode)
             path = ROOT / folder / "SmartSpend.ipynb"
             path.parent.mkdir(exist_ok=True)
-            print(f"Executing {path.relative_to(ROOT)}", flush=True)
-            kernel_manager = AsyncKernelManager(kernel_name="smartspend", kernel_spec_manager=manager)
-            NotebookClient(notebook, km=kernel_manager, timeout=120,
-                           resources={"metadata": {"path": str(path.parent)}}).execute()
+            if not args.draft:
+                print(f"Executing {path.relative_to(ROOT)}", flush=True)
+                km = AsyncKernelManager(kernel_name="smartspend", kernel_spec_manager=manager)
+                NotebookClient(notebook, km=km, timeout=3600,
+                               resources={"metadata": {"path": str(path.parent)}}).execute()
+                assert all(cell.execution_count is not None and cell.outputs
+                           for cell in notebook.cells if cell.cell_type == "code")
             nbf.validate(notebook)
-            assert all(cell.execution_count is not None and cell.outputs
-                       for cell in notebook.cells if cell.cell_type == "code")
-            executed.append((path, notebook))
-        for path, notebook in executed:
             nbf.write(notebook, path)
 
 

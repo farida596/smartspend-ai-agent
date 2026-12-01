@@ -1,5 +1,13 @@
-# Verified end-to-end notebook runtime on Python 3.12.
+# Python 3.12; model server or hosted provider configured separately.
 pandas==3.0.3
 nbformat==5.11.1
 nbclient==0.11.0
 ipykernel==7.3.0
+langchain==1.5.2
+langchain-core==1.8.5
+langgraph==1.2.24
+langgraph-supervisor==0.0.31
+langgraph-swarm==0.1.0
+langchain-ollama==1.2.0
+langchain-openai==1.8.5
+langchain-groq==1.2.1

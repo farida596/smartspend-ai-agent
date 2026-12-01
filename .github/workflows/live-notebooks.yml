@@ -1,0 +1,121 @@
+name: Execute live agent notebooks
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/live-notebooks.yml
+      - agents/live.py
+      - agents/live_evaluation.py
+      - scripts/execute_notebooks.py
+      - requirements-notebooks.txt
+      - data/transactions.csv
+
+permissions:
+  contents: read
+
+jobs:
+  execute:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: single
+            folder: single_agent
+          - mode: supervisor
+            folder: supervisor
+          - mode: swarm
+            folder: swarm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      SMARTSPEND_PROVIDER: openai-compatible
+      SMARTSPEND_MODEL: smartspend-qwen
+      SMARTSPEND_BASE_URL: http://127.0.0.1:8080/v1
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-notebooks.txt
+      - name: Install and test
+        run: |
+          python -m pip install -r requirements-notebooks.txt
+          python -m unittest discover -s tests
+      - name: Start a local tool-capable model
+        shell: bash
+        run: |
+          runtime="$RUNNER_TEMP/smartspend-model"
+          mkdir -p "$runtime"
+          curl --fail --silent --show-error --location --retry 4 \
+            https://github.com/ggml-org/llama.cpp/releases/download/b12900/llama-b12900-bin-ubuntu-x64.tar.gz \
+            | tar -xz -C "$runtime"
+          curl --fail --silent --show-error --location --retry 4 \
+            https://huggingface.co/lmstudio-community/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
+            -o "$runtime/model.gguf"
+          printf '%s  %s\n' 8cdb57cbb880d313736a9bc4e3d3d2485f145b5e19cf33783746e753e82641fc \
+            "$runtime/model.gguf" | sha256sum --check
+          server="$(find "$runtime" -type f -name llama-server -print -quit)"
+          test -n "$server"
+          nohup "$server" --host 127.0.0.1 --port 8080 --alias smartspend-qwen \
+            --model "$runtime/model.gguf" --jinja --ctx-size 16384 --parallel 1 \
+            --threads "$(nproc)" < /dev/null > "$RUNNER_TEMP/llama-server.log" 2>&1 &
+          for attempt in {1..60}; do
+            if curl --fail --silent --output /dev/null http://127.0.0.1:8080/health; then
+              exit 0
+            fi
+            sleep 2
+          done
+          tail -100 "$RUNNER_TEMP/llama-server.log"
+          exit 1
+      - name: Execute every cell
+        env:
+          MODE: ${{ matrix.mode }}
+        run: python scripts/execute_notebooks.py --only "$MODE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smartspend-${{ matrix.mode }}
+          path: ${{ matrix.folder }}/SmartSpend.ipynb
+          if-no-files-found: error
+
+  publish:
+    name: Publish verified notebook outputs to main
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: execute
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartspend-single
+          path: single_agent
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartspend-supervisor
+          path: supervisor
+      - uses: actions/download-artifact@v4
+        with:
+          name: smartspend-swarm
+          path: swarm
+      - name: Verify and publish notebooks and comparison
+        run: |
+          python -m pip install nbformat==5.11.1
+          python scripts/verify_live_outputs.py --update-readme
+          python scripts/verify_live_outputs.py
+          git diff --check
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$(git rev-parse HEAD)"
+          git add README.md single_agent/SmartSpend.ipynb supervisor/SmartSpend.ipynb swarm/SmartSpend.ipynb
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Publish verified live SmartSpend notebook outputs'
+          git push origin HEAD:main
