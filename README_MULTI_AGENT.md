@@ -1,15 +1,22 @@
-# SmartSpend: Multi-Agent Upgrade
+# SmartSpend: Legacy LlamaIndex Multi-Agent Upgrade
 
-SmartSpend can now be orchestrated as a supervisor with four focused specialist agents,
-while reusing the existing deterministic Python finance tools.
+> **Legacy implementation:** This optional architecture is implemented separately in
+> `agents/multi_agent.py` using LlamaIndex FunctionAgent. It is not the current multi-agent
+> architecture used by the three live-model notebooks.
+
+The legacy supervisor coordinates four focused specialists while reusing deterministic
+Python finance tools:
 
 - Expense Analyst
 - Budget Agent
 - Anomaly Investigator
 - Savings & Planning Agent
 
-See [architecture documentation](docs/architecture.md) and `agents/multi_agent.py`.
+See [legacy architecture documentation](docs/architecture.md) and
+`agents/multi_agent.py`.
 
-The implementation is additive and requires the existing notebook tools plus the notebook's
-configured LLM. This new architecture layer is not yet validated against a running Ollama
-server/model; run the notebook integration and runtime tests before deployment.
+Install its dependencies from `requirements.txt`. The current LangGraph notebooks use
+`requirements-notebooks.txt` instead.
+
+The structural tests check specialist definitions and safety prompts; they do not constitute
+a live end-to-end validation of this legacy LlamaIndex workflow.
