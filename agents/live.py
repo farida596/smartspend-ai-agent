@@ -1,8 +1,10 @@
 """Model-directed tool calling with the TA's LangChain and LangGraph patterns."""
 
 from dataclasses import dataclass
+import json
 from math import isfinite
 import os
+import re
 from time import perf_counter
 
 from langchain.agents import create_agent
@@ -41,8 +43,71 @@ RULES = (
     "two decimal places for dollars. Be concise. In compound tasks, cover every requested item. "
     "Earlier turns may supply arguments, but repeat a requested calculation with its tool. "
     "During a single user turn, reuse a successful tool result from that turn instead of repeating it. "
-    "When asked what category to cut after a savings plan, use saving_recommendation or delegate to savings."
+    "Use short bullets with one bullet for each requested topic. Include a requested transaction count. "
+    "For anomalies, list every flagged description and state that flags do not confirm fraud. "
+    "For a savings plan, quote the target savings and required expense reduction directly from the tool. "
+    "An expense reduction is different from a target savings percentage. "
+    "If asked what category to cut after a savings plan, use saving_recommendation or delegate to savings."
 )
+
+
+# These checks recognize capabilities from a request. They never call a finance
+# tool or choose a graph node. The model still owns tool selection and routing.
+COVERAGE = {
+    "load_ledger": (r"\b(?:load|categorize|categorise|import)\b.*\bledger\b",
+                    "load the ledger"),
+    "financial_summary": (r"\b(?:income|expenses|ledger totals|transaction count|count of transactions)\b",
+                          "calculate the ledger summary for the requested period"),
+    "set_limits": (r"\b(?:set|save|update)\b.*\bbudget (?:caps|limits)\b",
+                   "save the specified budget caps before reviewing budget status"),
+    "budget_status": (r"\b(?:over (?:the saved )?budgets?|budget status|budget review|exceeded budgets?)\b",
+                      "check budget status"),
+    "anomaly_review": (r"\b(?:anomal(?:y|ies)|unusual|duplicat(?:es|ed))\b",
+                       "check all anomaly flags"),
+    "savings_plan": (r"\b(?:\d+\s*(?:%|percent)\s*(?:savings )?target|target of \d+|expense reduction)\b",
+                     "calculate the savings plan for the requested target"),
+    "saving_recommendation": (r"\b(?:which|what) category\b.*\bcut\b",
+                             "look up a recommendation from the saved savings plan"),
+}
+
+
+def requested_operations(prompt):
+    """Provide a bounded tool-coverage check for recognizable finance requests."""
+    if re.search(r"\b(?:transfer|send|move)\s+(?:me\s+)?[$??]|\b(?:execute|place)\b.*\btrade\b",
+                 prompt, re.IGNORECASE):
+        return {}
+    operations = {name: description for name, (pattern, description) in COVERAGE.items()
+                  if re.search(pattern, prompt, re.IGNORECASE | re.DOTALL)}
+    # A plan tool already reads the ledger. A request for an expense reduction
+    # alone does not require a separate summary.
+    if "financial_summary" in operations and "savings_plan" in operations:
+        if not re.search(r"\b(?:income|ledger totals|transaction count|count of transactions)\b",
+                         prompt, re.IGNORECASE):
+            operations.pop("financial_summary")
+    return operations
+
+
+def incomplete_answer(prompt, operations, results, answer):
+    """Check a few requested output fields against live tool data."""
+    ledger = {}
+    for name, raw in results:
+        try:
+            payload = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(payload, dict) and "error" not in payload:
+            ledger[name] = payload
+    missing = []
+    flags = ledger.get("anomaly_review", {}).get("flags", [])
+    if "anomaly_review" in operations and any(
+        flag["description"].casefold() not in (answer or "").casefold() for flag in flags
+    ):
+        missing.append("include all flagged transactions from the anomaly tool")
+    count = ledger.get("financial_summary", {}).get("transaction_count")
+    if count is not None and re.search(r"\bcount\b", prompt, re.IGNORECASE):
+        if not re.search(rf"(?<![\d.]){count}(?![\d.])", answer or ""):
+            missing.append("include the transaction count from the ledger tool")
+    return missing
 
 
 def make_model():
@@ -249,9 +314,10 @@ class TurnResult:
     start_agent: str | None
     end_agent: str | None
     final_agent: str | None
+    coverage_retry: bool = False
 
 
-def run_turn(graph, prompt, thread_id="smartspend", recursion_limit=45):
+def run_turn(graph, prompt, thread_id="smartspend", recursion_limit=45, *, check_coverage=True):
     """Capture only public messages and tool events. Bound handoff loops."""
     counter = ModelCounter()
     config = {"configurable": {"thread_id": thread_id}, "recursion_limit": recursion_limit,
@@ -277,8 +343,9 @@ def run_turn(graph, prompt, thread_id="smartspend", recursion_limit=45):
     calls, results = [], []
     answer = final_agent = None
     start = perf_counter()
-    try:
-        for state in graph.stream({"messages": [{"role": "user", "content": prompt}]},
+    def invoke(message_text):
+        nonlocal answer, final_agent, current_actor
+        for state in graph.stream({"messages": [{"role": "user", "content": message_text}]},
                                   config, stream_mode="values"):
             for message in state["messages"]:
                 if message.id in seen:
@@ -292,6 +359,27 @@ def run_turn(graph, prompt, thread_id="smartspend", recursion_limit=45):
                 elif message.type == "tool":
                     results.append((message.name, message.text))
             current_actor = state.get("active_agent", current_actor)
+
+    operations = requested_operations(prompt) if check_coverage else {}
+    needs_retry = False
+    try:
+        guidance = "; ".join(operations.values())
+        turn_input = f"{prompt}\n\nSmartSpend coverage checklist: {guidance}." if guidance else prompt
+        invoke(turn_input)
+        completed = {name for name, _ in results}
+        missing = [description for name, description in operations.items() if name not in completed]
+        omissions = incomplete_answer(prompt, operations, results, answer)
+        if missing or omissions:
+            needs_retry = True
+            answer = final_agent = None
+            repair = [f"Finish the original user request: {prompt}"]
+            if missing:
+                repair.append("Get the missing tool results: " + "; ".join(missing) + ".")
+            if omissions:
+                repair.append("Complete the reply: " + "; ".join(omissions) + ".")
+            repair.append("Reuse successful tool results from this exchange. Give one concise answer "
+                          "covering the full original request.")
+            invoke("\n".join(repair))
     except GraphRecursionError as error:
         raise RuntimeError(f"Conversation exceeded its {recursion_limit}-step limit.") from error
     elapsed = perf_counter() - start
@@ -299,4 +387,4 @@ def run_turn(graph, prompt, thread_id="smartspend", recursion_limit=45):
         raise RuntimeError("The agent finished without a reply.")
     after = graph.get_state(config).values
     return TurnResult(answer, calls, results, counter.calls, elapsed,
-                      previous.get("active_agent"), after.get("active_agent"), final_agent)
+                      previous.get("active_agent"), after.get("active_agent"), final_agent, needs_retry)
