@@ -74,9 +74,9 @@ Model used across these runs: `openai-compatible / smartspend-qwen`.
 
 | Architecture | Correct | LLM calls | Finance calls | Transfers / returns | Full suite (s) | Median turn (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Single Agent | 9/11 | 28 | 17 | 0 / 0 | 353.138 | 32.630 |
-| Supervisor | 5/11 | 42 | 11 | 10 / 10 | 939.201 | 53.119 |
-| Swarm | 7/11 | 28 | 10 | 7 / 0 | 763.414 | 43.027 |
+| Single Agent | 9/11 | 22 | 12 | 0 / 0 | 426.199 | 31.857 |
+| Supervisor | 5/11 | 44 | 7 | 10 / 10 | 637.289 | 54.709 |
+| Swarm | 7/11 | 32 | 11 | 7 / 0 | 888.770 | 45.410 |
 <!-- LIVE RESULTS END -->
 
 Each measured run uses the same model configuration, CSV and 11 natural-language prompts. The suite includes a partial date range, budget setup and follow-up, anomaly review, a compound query, invalid input, missing data and requests the agent should decline. The scorer checks expected tool calls, expected reply facts, and expected tool errors. It reports misses alongside the actual replies. It does not use another model to grade them. A pass means those checks passed, and a completed turn can still miss one or more checks.
