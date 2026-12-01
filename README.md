@@ -1,180 +1,113 @@
-# SmartSpend — AI Personal Finance Agent
+# SmartSpend
 
-SmartSpend is an agentic personal-finance assistant that turns bank-export CSV data into structured spending insights. It can parse and categorize transactions, summarize income and expenses, manage category budgets, flag unusual activity, and calculate a savings plan.
+**One synthetic ledger. Three ways for agents to coordinate.**
 
-The agent is built with **LlamaIndex FunctionAgent** and **Qwen3 4B** served locally by **Ollama**. Financial calculations are performed by deterministic Python/Pandas tools; the language model is responsible for understanding requests and selecting tools.
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![Jupyter notebooks](https://img.shields.io/badge/Jupyter-3%20architectures-F37626?logo=jupyter&logoColor=white)
+![Synthetic data](https://img.shields.io/badge/Data-synthetic-18794E)
+![Local policy](https://img.shields.io/badge/Policy-local%20and%20deterministic-455A64)
 
-> **Project status:** The notebook's Python tool layer and its validation tests have saved execution outputs. The live Qwen3/Ollama agent setup and conversation examples are included in the notebook but still need to be run in a Colab runtime with Ollama available. No agent conversation results are claimed as completed.
+SmartSpend reads and categorizes CSV transactions, summarizes income and spending by period, manages category budgets, flags possible duplicate and outlier charges, and calculates savings plans. All three portfolio implementations use the same seven finance tools, request schema, response renderer, transaction dataset and correctness assertions. Their structured requests and deterministic policies make routing decisions observable and reproducible. The repository also retains the original natural-language Qwen3/Ollama notebook and LlamaIndex supervisor.
 
-## Highlights
+[Notebooks](#notebooks) · [Architecture](#architecture) · [Verified results](#verified-results) · [Setup](#setup) · [Repository layout](#repository-layout)
 
-- CSV transaction ingestion and normalization
-- Rule-based expense categorization
-- Date-filtered financial summaries
-- Category budget creation and budget-status analysis
-- Possible duplicate and unusually large expense detection
-- Savings targets and suggested discretionary reductions
-- Tool-calling workflow with conversation context
-- Safety instructions against invented financial data and money transfers
+## Notebooks
 
-## Repository structure
+Open any notebook and run it independently. Each contains a diagram, actual replies, tool and routing traces, assertions, and a benchmark.
 
-```text
-smartspend-ai-agent/
-├── data/
-│   └── transactions.csv          # Synthetic example bank export (42 rows)
-├── notebooks/
-│   └── SmartSpend_Agent.ipynb    # Main notebook with saved tool-test outputs
-├── .gitignore
-├── README.md
-└── requirements.txt
-```
+| Architecture | GitHub | Google Colab |
+| --- | --- | --- |
+| Single Agent | [Notebook](single_agent/SmartSpend.ipynb) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/farida596/smartspend-ai-agent/blob/main/single_agent/SmartSpend.ipynb) |
+| Supervisor Multi-Agent System | [Notebook](supervisor/SmartSpend.ipynb) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/farida596/smartspend-ai-agent/blob/main/supervisor/SmartSpend.ipynb) |
+| Swarm Multi-Agent System | [Notebook](swarm/SmartSpend.ipynb) | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/farida596/smartspend-ai-agent/blob/main/swarm/SmartSpend.ipynb) |
 
 ## Architecture
 
-```text
-User request + transaction CSV
-            |
-            v
-     Qwen3 4B via Ollama
-            |
-            v
-   LlamaIndex FunctionAgent
-            |
-            v
-       Seven Python tools
-            |
-   +--------+---------+-------------------+
-   |        |         |                   |
-   v        v         v                   v
- Parse   Categorize  Financial summary   Budget tools
-                                         |
-                              +----------+----------+
-                              |                     |
-                              v                     v
-                       Anomaly detection      Savings plan
-                              |
-                              v
-                    Tool results to the agent
-                              |
-                              v
-                     Financial explanation
+### Single Agent
+
+One generalist resolves dependencies, selects the next goal and can call any finance tool. All decisions are visible in one trace, while all capabilities share the same agent.
+
+```mermaid
+flowchart LR
+    U[User] --> G[Generalist]
+    G <--> T[Seven finance tools]
+    G --> R[Reply]
 ```
 
-## The seven tools
+### Supervisor Multi-Agent System
 
-| Tool | Responsibility |
-|---|---|
-| `parse_transactions` | Reads CSV text or a CSV file path and normalizes transaction records |
-| `categorize_transactions` | Assigns expenses to supported spending categories |
-| `calculate_financial_summary` | Calculates income, expenses, savings, and category distribution for a date range |
-| `manage_budget` | Creates or updates category spending limits |
-| `analyze_budget_status` | Compares category spending with budget limits |
-| `detect_anomalies` | Flags possible duplicates and unusually large expenses |
-| `calculate_savings_plan` | Calculates a savings target and possible expense reductions |
+A central supervisor dispatches work to specialists with bounded responsibilities. Specialists return their facts and control to the supervisor. The supervisor can delegate multiple times per turn and owns completion.
 
-The tools use Pandas/Python for numeric calculations. The notebook also uses a small in-memory session state so later tool calls can reuse parsed transactions and saved budgets without repeatedly passing large transaction lists.
+```mermaid
+flowchart LR
+    U[User] --> S[Supervisor]
+    S <--> E[Expense]
+    S <--> B[Budget]
+    S <--> A[Anomaly]
+    S <--> P[Savings]
+    E & B & A & P <--> T[Finance tools]
+    S --> R[Reply]
+```
 
-## Technology stack
+### Swarm Multi-Agent System
 
-- Python
-- Pandas
-- LlamaIndex Core
-- LlamaIndex Ollama integration
-- Ollama
-- Qwen3 4B
-- Google Colab (notebook environment)
+The first eligible specialist receives the turn. Each active specialist decides which eligible peer receives control next. The same turn carries pending goals and tool facts. A progress bound guards the handoff chain. The path below shows the combined scenario. Other scenarios enter through different specialists or follow different paths.
 
-## Quick start (Google Colab)
+```mermaid
+flowchart LR
+    U[User] --> E[Expense]
+    E -->|handoff| B[Budget]
+    B -->|handoff| A[Anomaly]
+    A -->|handoff| P[Savings]
+    E & B & A & P <--> T[Finance tools]
+    P --> R[Reply]
+```
 
-The notebook is designed to be run in Google Colab. A T4 GPU runtime is recommended where available.
+## Verified results
 
-1. Open [SmartSpend_Agent.ipynb](notebooks/SmartSpend_Agent.ipynb) in GitHub.
-2. Download the notebook or open it in Google Colab.
-3. In Colab, select **Runtime → Change runtime type → T4 GPU** (if available).
-4. Run the notebook from the first cell, in order.
-5. The setup cells install the Python packages, install/start Ollama, and pull `qwen3:4b`.
-6. Continue through the agent setup and example conversation cells.
+Recorded in the [Single Agent notebook](single_agent/SmartSpend.ipynb) on Python 3.12.5 (Windows). Each notebook also saves its own benchmark.
 
-The notebook's sample data cell creates `data/transactions.csv`. A copy is also included in this repository for inspection and reuse.
+| Architecture | Agents | Correct scenarios | Finance calls | Delegations / returns | Peer handoffs | Median suite (ms) | P90 suite (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single Agent | 1 | 11/11 | 18 | 0 / 0 | 0 | 114.515 | 143.181 |
+| Supervisor | 5 | 11/11 | 18 | 18 / 16 | 0 | 118.457 | 143.805 |
+| Swarm | 4 | 11/11 | 18 | 0 / 0 | 9 | 112.606 | 130.499 |
 
-### Local environment
+The benchmark times the same sequential conversation for every architecture. Each run starts with a fresh ledger and budget session, so the first turn parses the CSV and later turns exercise memory. There is one untimed warm-up per architecture and 15 timed repetitions in rotating order. Latency covers the full conversation including tool execution. It excludes kernel startup and any model inference. Finance calls include attempted calls that returned expected errors. Routing counts describe the measured workload and the coordination each design requires. Small timing differences can vary with the runtime.
 
-Install the Python dependencies:
+The three implementations validated **42 synthetic transactions**, **$4,850.00 income**, **$4,361.39 expenses**, **$488.61 savings**, **four exceeded budget categories**, and **four anomaly flags**. The 25% target required reducing monthly expenses by **$723.89**. The same checks also exercise a partial date range, a follow-up using session state, missing data, invalid inputs and a payment refusal. Anomaly flags identify items for review.
+
+## Setup
+
+### Google Colab
+
+Open one of the Colab links and select **Runtime → Run all**. The setup cell clones the repository and installs the pinned pandas version when run outside a checkout. The portfolio notebooks require a CPU runtime and no API credentials.
+
+### Local execution
+
+Use Python 3.12 in a virtual environment. From the repository root, install the pinned notebook dependencies and execute all three notebooks in fresh kernels:
 
 ```bash
-python -m venv .venv
+python -m pip install -r requirements-notebooks.txt
+python scripts/execute_notebooks.py
+python -m unittest discover -s tests
 ```
 
-Activate the environment:
+Use `--only single`, `--only supervisor`, or `--only swarm` to regenerate one notebook. In an existing Jupyter interface, open a notebook with the same environment and select **Run All**.
 
-```bash
-# macOS / Linux
-source .venv/bin/activate
+The original [Qwen3/Ollama notebook](notebooks/SmartSpend_Agent_%281%29%20%281%29.ipynb) and [LlamaIndex integration guide](README_MULTI_AGENT.md) remain available for natural-language experimentation. They use `requirements.txt` and an Ollama runtime with `qwen3:4b`. The verified comparison above uses the local structured policy.
 
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
-```
+## Repository layout
 
-Install packages:
+| Path | Purpose |
+| --- | --- |
+| `single_agent/`, `supervisor/`, `swarm/` | Executed portfolio notebooks |
+| `agents/finance.py` | Seven finance tools from the original notebook with per-session state |
+| `agents/portfolio.py` | Single, supervisor and peer orchestration |
+| `agents/evaluation.py` | Shared scenarios, assertions and benchmark |
+| `data/transactions.csv` | Synthetic October 2026 bank export |
+| `scripts/execute_notebooks.py` | Fresh-kernel generation and execution |
+| `tests/` | Portfolio regressions and original supervisor structural tests |
+| `notebooks/`, `agents/multi_agent.py` | Original Ollama notebook and LlamaIndex supervisor |
 
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-Install [Ollama](https://ollama.com/download), start its service, and download the model:
-
-```bash
-ollama pull qwen3:4b
-```
-
-Then open the notebook in Jupyter or Colab and run the cells in order. The notebook includes Colab-specific shell commands, so local execution may require adapting those setup cells for your operating system.
-
-## Sample data and validated results
-
-`data/transactions.csv` is **synthetic demonstration data**, not real bank information. It contains 42 transactions for October 2026, including deliberately repeated charges and large purchases to exercise the anomaly detector.
-
-The saved Python-tool validation in the notebook reports the following results for this sample:
-
-| Metric | Result |
-|---|---:|
-| Transactions | 42 |
-| Total income | $4,850.00 |
-| Total expenses | $4,361.39 |
-| Remaining balance / savings | $488.61 |
-| Savings rate | 10.1% |
-| Possible anomalies flagged | 4 |
-
-The sample budget test reports exceeded limits for Food, Entertainment, Healthcare, and Shopping. These values are examples from the included synthetic dataset, not financial advice or results for a real user.
-
-## Safety, privacy, and limitations
-
-- SmartSpend is an analysis and recommendation prototype. It does **not** initiate transfers, payments, or other financial transactions.
-- An anomaly is only a signal for review; it is not proof of fraud.
-- Never commit real bank statements, account numbers, credentials, or other private financial information.
-- The included dataset is synthetic. Replace it only with data you are authorized to process, and keep personal data out of public repositories.
-- Categorization is keyword-based; unfamiliar merchants may be classified as `Other`.
-- Anomaly detection uses heuristic thresholds and can produce false positives or miss unusual activity.
-- Session state is stored in memory and resets when the Python runtime restarts.
-- A small local model may select an incorrect tool or provide an imperfect explanation. Verify important outputs.
-- Ollama availability, model download size, GPU access, and Colab runtime limits can affect setup and performance.
-
-## Validation status
-
-- **Python tools:** executed in the notebook; assertions cover parsing, categorization, date filtering, budget handling, anomaly detection, savings calculations, and invalid-input handling.
-- **Plain-Python pipeline:** executed against the sample CSV in the notebook.
-- **Qwen3 agent integration:** setup and conversation examples are present, but their cells have no saved execution outputs yet. Run these cells in a working Ollama runtime before describing the full agent workflow as end-to-end validated.
-
-
-
-
-## Multi-agent architecture
-
-SmartSpend also includes an additive supervisor-based multi-agent layer: an Expense Analyst, Budget Agent, Anomaly Investigator, and Savings & Planning Agent. The specialist agents reuse the original deterministic finance tools.
-
-- Architecture: [docs/architecture.md](docs/architecture.md)
-- Implementation: [agents/multi_agent.py](agents/multi_agent.py)
-- Additional overview: [README_MULTI_AGENT.md](README_MULTI_AGENT.md)
-
-The notebook includes an integration section for initializing and trying the supervisor. The multi-agent runtime still requires the configured Ollama model; it has not been runtime-validated in this change.
+The finance tools apply keyword categorization and heuristic anomaly detection. Budgets and conversation state live in memory. Keep bank exports and related notebook outputs out of Git. Configure any credentials for optional integrations in environment variables or a runtime secret store. The portfolio runs use only the bundled synthetic ledger.

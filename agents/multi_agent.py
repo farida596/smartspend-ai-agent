@@ -7,10 +7,6 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List
 
-from llama_index.core.tools import FunctionTool
-from llama_index.core.agent.workflow import FunctionAgent
-from llama_index.core.workflow import Context
-
 WORKER_TOOL_MAP = {
     "expense_analyst": ["parse_transactions", "categorize_transactions", "calculate_financial_summary"],
     "budget_agent": ["manage_budget", "analyze_budget_status"],
@@ -67,6 +63,10 @@ def build_multi_agent_system(llm: Any, finance_tools: Iterable[Any]):
     Returns:
         dict with supervisor, workers, and fresh supervisor Context.
     """
+    from llama_index.core.tools import FunctionTool
+    from llama_index.core.agent.workflow import FunctionAgent
+    from llama_index.core.workflow import Context
+
     tools_by_name: Dict[str, Any] = {
         tool.metadata.name: tool for tool in finance_tools
     }
