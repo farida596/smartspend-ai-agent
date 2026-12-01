@@ -70,7 +70,13 @@ The swarm diagram illustrates example peer routes. Each specialist has a handoff
 ## Verified results
 
 <!-- LIVE RESULTS START -->
-The live comparison updates after all three notebooks complete and their saved outputs pass verification. Until then, the linked notebooks contain the previously verified deterministic baseline.
+Model used across these runs: `openai-compatible / smartspend-qwen`.
+
+| Architecture | Correct | LLM calls | Finance calls | Transfers / returns | Full suite (s) | Median turn (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Single Agent | 9/11 | 28 | 17 | 0 / 0 | 353.138 | 32.630 |
+| Supervisor | 5/11 | 42 | 11 | 10 / 10 | 939.201 | 53.119 |
+| Swarm | 7/11 | 28 | 10 | 7 / 0 | 763.414 | 43.027 |
 <!-- LIVE RESULTS END -->
 
 Each measured run uses the same model configuration, CSV and 11 natural-language prompts. The suite includes a partial date range, budget setup and follow-up, anomaly review, a compound query, invalid input, missing data and requests the agent should decline. The scorer checks expected tool calls, expected reply facts, and expected tool errors. It reports misses alongside the actual replies. It does not use another model to grade them. A pass means those checks passed, and a completed turn can still miss one or more checks.
