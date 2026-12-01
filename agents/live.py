@@ -7,6 +7,7 @@ from time import perf_counter
 
 from langchain.agents import create_agent
 from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import RemoveMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
@@ -39,7 +40,8 @@ RULES = (
     "If a tool reports an error, explain it. Report concrete results with comma separators and "
     "two decimal places for dollars. Be concise. In compound tasks, cover every requested item. "
     "Earlier turns may supply arguments, but repeat a requested calculation with its tool. "
-    "During a single user turn, reuse a successful tool result from that turn instead of repeating it."
+    "During a single user turn, reuse a successful tool result from that turn instead of repeating it. "
+    "When asked what category to cut after a savings plan, use saving_recommendation or delegate to savings."
 )
 
 
@@ -66,7 +68,7 @@ def make_model():
         model = ChatOpenAI(
             model=name, base_url=os.getenv("SMARTSPEND_BASE_URL", "http://127.0.0.1:8080/v1"),
             api_key=os.getenv("SMARTSPEND_API_KEY", "local-no-auth"),
-            temperature=0, max_tokens=640, timeout=180, max_retries=0,
+            temperature=0, max_tokens=480, timeout=480, max_retries=0,
             use_responses_api=False,
         )
     else:
@@ -255,6 +257,19 @@ def run_turn(graph, prompt, thread_id="smartspend", recursion_limit=45):
     config = {"configurable": {"thread_id": thread_id}, "recursion_limit": recursion_limit,
               "callbacks": [counter]}
     previous = graph.get_state(config).values
+    # Keep the most recent exchange as conversational context. Tool state and the
+    # swarm's active specialist are independent of this bounded message history.
+    history = previous.get("messages", [])
+    last_user = next((index for index in range(len(history) - 1, -1, -1)
+                      if history[index].type == "human"), None)
+    if last_user is not None:
+        last_reply = next((index for index in range(len(history) - 1, last_user, -1)
+                           if history[index].type == "ai" and not history[index].tool_calls), None)
+        dropped = [RemoveMessage(id=message.id) for index, message in enumerate(history)
+                   if index not in {last_user, last_reply}]
+        if dropped:
+            graph.update_state(config, {"messages": dropped})
+            previous = graph.get_state(config).values
     current_actor = previous.get("active_agent")
     if not current_actor and graph.name == "smartspend_swarm":
         current_actor = "ledger"
