@@ -1,10 +1,15 @@
-# SmartSpend Multi-Agent Architecture
+# Legacy LlamaIndex Multi-Agent Architecture
+
+> **Legacy reference:** This document describes the separate LlamaIndex implementation in
+> `agents/multi_agent.py`. It is not the architecture used by the current three live-model
+> notebooks. The current notebooks use LangGraph and implement Single Agent, Supervisor, and
+> Swarm architectures through `agents/live.py`.
 
 ## Overview
 
-The Supervisor coordinates four focused specialist agents. Each specialist receives only
-the existing deterministic finance tools relevant to its responsibility. Tool outputs
-remain the source of truth for numeric results.
+The legacy implementation coordinates four focused specialist agents through a supervisor.
+Each specialist receives the deterministic finance tools relevant to its responsibility.
+Tool outputs remain the source of truth for numeric results.
 
 ```mermaid
 flowchart TD
@@ -32,10 +37,17 @@ flowchart TD
 - **Savings & Planning Agent:** calculations for savings-rate targets and reduction plans.
 - **Supervisor:** task decomposition, specialist selection and synthesis.
 
-## Notebook integration
+## Running this legacy implementation
 
-Run the existing notebook through the cell that creates `smartspend_tools` and the LLM.
-Then:
+This module is separate from the current LangGraph notebook workflow. Its dependencies are
+listed in the legacy `requirements.txt`; the current notebooks use
+`requirements-notebooks.txt`.
+
+The builder expects LlamaIndex-compatible finance tools with the names listed in
+`agents/multi_agent.py`. It does not automatically connect to the current LangGraph tools
+or notebook graph.
+
+Example integration shape:
 
 ```python
 from agents.multi_agent import build_multi_agent_system
@@ -51,5 +63,5 @@ result = await supervisor.run(
 print(result)
 ```
 
-This layer is deliberately additive: the deterministic finance functions are reused, not
-rewritten. It requires the notebook's existing tool definitions and an available LLM.
+This is an optional legacy integration reference, not a claim that the current notebooks
+execute this LlamaIndex workflow.
