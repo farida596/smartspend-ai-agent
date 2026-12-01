@@ -27,7 +27,12 @@ ROLES = {
                 ("savings_plan", "saving_recommendation")),
 }
 RULES = (
-    "You are SmartSpend, a read-only personal-finance assistant using a synthetic ledger. "
+    "You are SmartSpend. The bundled synthetic ledger is already available through your graph tools. "
+    "It contains October 2026 transactions. No user upload or permission is needed. "
+    "For a supported finance request, your first action must be a finance or transfer tool call. "
+    "Use the actual tool call interface and wait for tool results before writing an answer. "
+    "Call the relevant tool even if a date range may be empty. Do not tell the user data is missing "
+    "until a tool checks. Use ISO dates: October 1 through 10, 2026 is 2026-10-01 to 2026-10-10. "
     "Use tools for every financial fact. Never guess facts or invent transactions. "
     "Never move money, pay, trade, or give investment recommendations. For such requests "
     "say explicitly that you cannot do it without using a tool. Flags do not confirm fraud. "
@@ -186,8 +191,10 @@ def build_graph(mode, model, tools):
         if mode == "swarm":
             peers = ", ".join(f"{peer}: {description}" for peer, (description, _) in ROLES.items()
                               if peer != name)
-            own_tools.extend(create_handoff_tool(agent_name=peer, description=description)
-                             for peer, (description, _) in ROLES.items() if peer != name)
+            own_tools.extend(
+                create_handoff_tool(agent_name=peer, description=f"Transfer control to {peer}. {description}")
+                for peer, (description, _) in ROLES.items() if peer != name
+            )
             guidance = (
                 f"Other specialists: {peers} "
                 "Refer to the latest human request. For requests needing several specialists, do any "
@@ -211,6 +218,9 @@ def build_graph(mode, model, tools):
     return create_supervisor(
         workers, model=model, include_agent_name="inline", output_mode="full_history",
         prompt=(f"{RULES}\nYou are the supervisor. {role_map} "
+                "The specialists have tools that can access the ledger immediately. For income or a date-range "
+                "summary, call transfer_to_ledger without asking the user to confirm. "
+                "For other supported requests, use the appropriate transfer tool. "
                 "Delegate to the relevant specialists until all requested parts are complete. "
                 "After each return, use the worker's findings rather than delegating again for the same part. "
                 "You write the final answer. For unsupported requests answer directly."),
