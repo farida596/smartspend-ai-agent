@@ -1,3 +1,7 @@
+# Legacy LlamaIndex supervisor implementation only (agents/multi_agent.py).
+# These are not the dependencies for the current LangGraph notebooks.
+# For the current Single Agent, Supervisor, and Swarm notebooks, install:
+#   pip install -r requirements-notebooks.txt
 llama-index-core
 llama-index-llms-ollama
 pandas
